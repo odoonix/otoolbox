@@ -33,6 +33,7 @@ source "$SCRIPT_PATH/otoolbox-common"
 # Parse command-line arguments
 VERBOSE=false
 DEBUG=false
+ORGANIZATION=""
 
 function show_help() {
     cat << EOF
@@ -41,9 +42,10 @@ Usage: $(basename "$0") [OPTIONS]
 Pull latest changes from all configured repositories.
 
 OPTIONS:
-  --help, -h      Show this help message and exit
-  --verbose       Enable verbose output
-  --debug         Enable debug mode (set -x)
+  --help, -h          Show this help message and exit
+  --organization, -o  Pull latest changes only for the specified organization
+  --verbose           Enable verbose output
+  --debug             Enable debug mode (set -x)
 
 EOF
 }
@@ -58,6 +60,15 @@ while [[ $# -gt 0 ]]; do
         --verbose)
             export VERBOSE=true
             shift
+            ;;
+        --organization|-o)
+            if [[ -z "$2" ]]; then
+                echo "Missing value for --organization" >&2
+                show_help >&2
+                exit 2
+            fi
+            ORGANIZATION="$2"
+            shift 2
             ;;
         --debug)
             export VERBOSE=true
@@ -81,28 +92,47 @@ done
 
 _ot_init
 
-for organization in "${ORGANIZATIONS[@]}"; do
+function pull_organization_updates() {
+    local organization="$1"
+    local is_protected="$2"
+
     if [[ -d "$WORKSPACE_ROOT/$organization" ]]; then
         _ot_log_info "Pulling latest changes from $organization organization."
-        otoolbox run update --tags "$organization" >> "$LOG_FILE" 2>&1
-    else
-        _ot_log_warning "Repository $organization not found, skipping pull for $organization organization"
-    fi
-done
 
-for organization in "${PROTECTED_ORGANIZATIONS[@]}"; do
-    if [[ -d "$WORKSPACE_ROOT/$organization" ]]; then
-        _ot_log_info "Pulling latest changes from $organization organization"
-        # Run otoolbox command as the worker user to pull changes from the protected repositories.
-        # if the wokere user is the same as the current user, we can run the otoolbox command directly without sudo.
-        if [[ "$WORKER_USER" == "$CURRENT_USER" ]]; then
-            _ot_log_debug "Running otoolbox command directly as current user '$CURRENT_USER' for organization '$organization'."
-            otoolbox run update --tags "$organization" >> "$LOG_FILE" 2>&1
+        if [[ "$is_protected" == "true" ]]; then
+            # Run otoolbox command as the worker user to pull changes from the protected repositories.
+            # if the worker user is the same as the current user, we can run the otoolbox command directly without sudo.
+            if [[ "$WORKER_USER" == "$CURRENT_USER" ]]; then
+                _ot_log_debug "Running otoolbox command directly as current user '$CURRENT_USER' for organization '$organization'."
+                otoolbox run update --tags "$organization" >> "$LOG_FILE" 2>&1
+            else
+                _ot_log_debug "Running otoolbox command as worker user '$WORKER_USER' for organization '$organization'."
+                _ot_run_as_worker otoolbox run update --tags "$organization" >> "$LOG_FILE" 2>&1
+            fi
         else
-            _ot_log_debug "Running otoolbox command as worker user '$WORKER_USER' for organization '$organization'."
-            _ot_run_as_worker otoolbox run update --tags "$organization" >> "$LOG_FILE" 2>&1
+            otoolbox run update --tags "$organization" >> "$LOG_FILE" 2>&1
         fi
     else
         _ot_log_warning "Repository $organization not found, skipping pull for $organization organization"
     fi
-done
+}
+
+if [[ -n "$ORGANIZATION" ]]; then
+    # Update selected organization
+    is_protected=false
+    for protected_organization in "${PROTECTED_ORGANIZATIONS[@]}"; do
+        if [[ "$protected_organization" == "$ORGANIZATION" ]]; then
+            is_protected=true
+            break
+        fi
+    done
+    pull_organization_updates "$ORGANIZATION" "$is_protected"
+else
+    # Update all organization
+    for organization in "${ORGANIZATIONS[@]}"; do
+        pull_organization_updates "$organization" false
+    done
+    for organization in "${PROTECTED_ORGANIZATIONS[@]}"; do
+        pull_organization_updates "$organization" true
+    done
+fi

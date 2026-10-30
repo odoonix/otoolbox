@@ -29,21 +29,73 @@
 # repositories even there is error.
 ########################################################################################
 
-function customer_load_working_dir() {
-    # If CUSTOMER_ROOT_DIR is provided, ensure it's a directory and use it as script dir root.
-    if [[ -n "${CUSTOMER_ROOT_DIR-}" ]]; then
-        if [[ -d "$CUSTOMER_ROOT_DIR" ]]; then
-            if [[ -z "$SCRIPT_DIR" ]]; then
-                echo "Error: cannot resolve absolute path of CUSTOMER_ROOT_DIR: $CUSTOMER_ROOT_DIR" >&2
-                exit 1
+function customer_select_repository() {
+    local selected=0
+    local key=""
+    local sequence=""
+    local i=""
+
+    while true; do
+        printf "Available repositories:\n" >&2
+        for i in "${!repos[@]}"; do
+            if (( i == selected )); then
+                printf "  > %s\n" "${repos[i]}" >&2
+            else
+                printf "    %s\n" "${repos[i]}" >&2
             fi
-        else
-            echo "Error: CUSTOMER_ROOT_DIR is set but is not a directory: $CUSTOMER_ROOT_DIR" >&2
-            exit 1
+        done
+        printf "Use the Up/Down arrow keys and press Enter to select (q to abort).\n" >&2
+
+        if ! IFS= read -r -s -n 1 key; then
+            printf "\n" >&2
+            return 1
         fi
+
+        if [[ "$key" == $'\x1b' ]]; then
+            sequence=""
+            if IFS= read -r -s -n 2 -t 0.1 sequence; then
+                case "$sequence" in
+                    "[A")
+                        selected=$(( (selected - 1 + ${#repos[@]}) % ${#repos[@]} ))
+                        ;;
+                    "[B")
+                        selected=$(( (selected + 1) % ${#repos[@]} ))
+                        ;;
+                esac
+            fi
+        elif [[ -z "$key" ]]; then
+            printf '%s\n' "$CUSTOMER_ROOT_DIR/${repos[selected]}"
+            printf "\n" >&2
+            return 0
+        elif [[ "$key" == "q" || "$key" == "Q" ]]; then
+            printf "\n" >&2
+            return 1
+        fi
+
+        printf "\033[%dA\r\033[J" "$(( ${#repos[@]} + 1 ))" >&2
+    done
+}
+
+
+function customer_get_root_dir() {
+    if [[ -n "${CUSTOMER_ROOT_DIR-}" ]]; then
+        if [[ ! -d "$CUSTOMER_ROOT_DIR" ]]; then
+            echo "Error: CUSTOMER_ROOT_DIR is set but is not a directory: $CUSTOMER_ROOT_DIR" >&2
+            return 1
+        fi
+        if [[ -z "$SCRIPT_DIR" ]]; then
+            echo "Error: cannot resolve absolute path of CUSTOMER_ROOT_DIR: $CUSTOMER_ROOT_DIR" >&2
+            return 1
+        fi
+        printf '%s\n' "$CUSTOMER_ROOT_DIR"
     else
-        CUSTOMER_ROOT_DIR=$(pwd)
+        pwd
     fi
+}
+
+
+function customer_load_working_dir() {
+    CUSTOMER_ROOT_DIR=$(customer_get_root_dir) || exit 1
 
 
 
@@ -75,60 +127,14 @@ function customer_load_working_dir() {
             CLONE_URL="git@github.com:${ORG}/${REPO}.git"
             CUSTOMER_DIR="$CUSTOMER_ROOT_DIR/$ORG/$REPO"
         else
-            echo "Available repositories:"
-            for i in "${!repos[@]}"; do
-                printf "  %2d) %s\n" $((i+1)) "${repos[i]}"
-            done
+            CUSTOMER_DIR=$(customer_select_repository) || {
+                echo "Aborted."
+                exit 1
+            }
 
-            while true; do
-                read -r -p "Select repository by number or enter ORG/REPO (q to abort): " sel
-                if [[ -z "$sel" ]]; then
-                    echo "Please enter a selection."
-                    continue
-                fi
-                if [[ "$sel" == "q" || "$sel" == "Q" ]]; then
-                    echo "Aborted."
-                    exit 1
-                fi
-
-                # numeric selection
-                if [[ "$sel" =~ ^[0-9]+$ ]]; then
-                    idx=$((sel-1))
-                    if (( idx >= 0 && idx < ${#repos[@]} )); then
-                        REPO_INPUT="${repos[idx]}"
-                        break
-                    else
-                        echo "Invalid number. Choose between 1 and ${#repos[@]}."
-                        continue
-                    fi
-                fi
-
-                # ORG/REPO text selection
-                if [[ "$sel" =~ ^[^/]+/[^/]+$ ]]; then
-                    # normalize and check it's in list
-                    found=false
-                    for r in "${repos[@]}"; do
-                        if [[ "$r" == "$sel" ]]; then
-                            REPO_INPUT="$sel"
-                            found=true
-                            break
-                        fi
-                    done
-                    if $found; then
-                        break
-                    else
-                        echo "Repository '$sel' not found under $CUSTOMER_ROOT_DIR."
-                        continue
-                    fi
-                fi
-
-                echo "Invalid input."
-            done
-
-            ORG="${REPO_INPUT%%/*}"
-            REPO="${REPO_INPUT##*/}"
+            ORG=$(basename "$(dirname "$CUSTOMER_DIR")")
+            REPO=$(basename "$CUSTOMER_DIR")
             CLONE_URL="git@github.com:${ORG}/${REPO}.git"
-            CUSTOMER_DIR="$CUSTOMER_ROOT_DIR/$ORG/$REPO"
         fi
 
 

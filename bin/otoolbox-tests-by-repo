@@ -270,7 +270,7 @@ CMD=(
     "--http-port" "8889"
     "--no-http"
     "--no-database-list"
-    "--without-demo=all"
+    "--with-demo"
 )
 
 _ot_log_info "Running Odoo tests with:"
