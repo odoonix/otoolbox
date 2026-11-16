@@ -30,6 +30,7 @@ Contents
    :maxdepth: 2
 
    Overview <readme>
+   MCP Server <mcp/index>
    Contributions & Help <contributing>
    License <license>
    Authors <authors>

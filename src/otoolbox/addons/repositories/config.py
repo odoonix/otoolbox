@@ -31,6 +31,7 @@ def _add_repo_to_resources(item):
                 "git",
                 "repository",
                 f"{item.get('organization')}/{item.get('repository')}",
+                f"org:{item.get('organization')}",
                 item.get("organization"),
                 item.get("branch"),
             ]

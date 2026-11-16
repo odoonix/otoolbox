@@ -45,10 +45,56 @@ OPTIONS:
   --help, -h      Show this help message and exit
   --verbose       Enable verbose output
   --debug         Enable debug mode
+  --tag TAG       Commit tag: FIX (fix), UP (update), INIT (initialization),
+                  or CP (checkpoint; development will continue)
+  --task KEY      Task key from the Moonsun task manager
+  --message, -m MESSAGE
+                  Commit message
 
+Missing commit details are requested interactively.
 EOF
 }
 
+function read_commit_detail() {
+    local variable="$1" prompt="$2" value
+    while [[ ! "${!variable}" =~ [^[:space:]] ]]; do
+        if [[ ! -t 0 ]]; then
+            echo "Missing $variable; an interactive terminal is required." >&2
+            return 1
+        fi
+        if ! read -r -p "$prompt" value; then
+            echo "Unable to read $variable." >&2
+            return 1
+        fi
+        printf -v "$variable" '%s' "$value"
+    done
+}
+
+function load_commit_details() {
+    while true; do
+        if [[ ! "$TASK_TAG" =~ [^[:space:]] && -t 0 ]]; then
+            printf '%s\n' \
+                'FIX: issue fixed; UP: update; INIT: initialization; CP: checkpoint.' >&2
+        fi
+        read_commit_detail TASK_TAG "Tag [FIX/UP/INIT/CP]: " || return 1
+        case "$TASK_TAG" in
+            FIX|UP|INIT|CP) break ;;
+            *)
+                echo "Invalid tag: $TASK_TAG. Choose FIX, UP, INIT, or CP." >&2
+                if [[ ! -t 0 ]]; then
+                    return 1
+                fi
+                TASK_TAG=""
+                ;;
+        esac
+    done
+    read_commit_detail TASK_KEY "Moonsun task key: " || return 1
+    read_commit_detail MESSAGE "Commit message: " || return 1
+}
+
+TASK_TAG=""
+TASK_KEY=""
+MESSAGE=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --help|-h)
@@ -63,6 +109,18 @@ while [[ $# -gt 0 ]]; do
             export VERBOSE=true
             export DEBUG=true
             shift
+            ;;
+        --task) 
+            TASK_KEY="$2" 
+            shift 2
+            ;;
+        --tag) 
+            TASK_TAG="$2"
+            shift 2
+            ;;
+        --message|-m) 
+            MESSAGE="$2"
+            shift 2
             ;;
         --)
             shift
@@ -90,6 +148,10 @@ customer_load_working_dir "${POSITIONAL_ARGS[@]}"
 customer_init_working_dir "$CUSTOMER_DIR"
 customer_load_env_file "$CUSTOMER_DIR"
 
+
+load_commit_details
+
+
 cd "$CUSTOMER_DIR"
 customer_print_info
 
@@ -107,9 +169,11 @@ else
     exit 1
 fi
 
+
+
 _ot_log_debug "Starting customer update process in directory: $CUSTOMER_DIR"
 _ot_run_as_worker git pull
 _ot_run_as_worker git submodule update --remote
 _ot_run_as_worker git add -A
-_ot_run_as_worker git commit -m "[UPD] submodule: update submodule to latest version"
+_ot_run_as_worker git commit -m "[$TASK_TAG][$TASK_KEY] $MESSAGE"
 _ot_run_as_worker git push

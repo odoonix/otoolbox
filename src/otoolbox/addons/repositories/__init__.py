@@ -117,6 +117,50 @@ def command_list(
     raise Exception(f"Fromate {output_format} not suportet")
 
 
+def add_repository_to_workspace(
+    organization,
+    repository,
+    branch=None,
+    title=None,
+    description=None,
+    tags=None,
+):
+    """Register a GitHub repository and run its workspace processors."""
+    organization, repository, message = extract_github_info(
+        f"{organization}/{repository}"
+    )
+    if message:
+        raise ValueError(message)
+
+    repository = repository.lower()
+    organization = organization.lower()
+    config.add_repository(
+        {
+            "repository": repository,
+            "organization": organization,
+            "branch": branch or env.context.get("odoo_version"),
+            "title": title,
+            "description": description,
+            "tags": tags or [],
+        }
+    )
+
+    repo_result = env.resources.filter(
+        lambda resource: resource.path == f"{organization}/{repository}"
+    ).executor(["init", "verify"]).execute()
+    workspace_result = env.resources.filter(
+        lambda resource: resource.path == "odoo-dev.code-workspace"
+    ).executor(["update"]).execute()
+    return (
+        _materialize_execution_result(repo_result),
+        _materialize_execution_result(workspace_result),
+    )
+
+
+def _materialize_execution_result(result):
+    return [(list(processors), executor) for processors, executor in result]
+
+
 @app.command(name="add")
 def command_add(
     url: Annotated[str, typer.Argument(help="The repository URL.")] = None,
@@ -155,34 +199,20 @@ def command_add(
     if not repository or not organization:
         env.console.print("Repository and Organization name is required!!")
         return
-    repository = repository.lower()
-    organization = organization.lower()
-    tags = tags if tags else []
-    branch = branch if branch else env.context.get("odoo_version")
-    config.add_repository(
-        {
-            "repository": repository,
-            "organization": organization,
-            "branch": branch,
-            "title": title,
-            "description": description,
-            "tags": tags,
-        }
-    )
-    utils.print_result(
-        env.resources.filter(
-            lambda resource: resource.path == f"{organization}/{repository}"
+    try:
+        repo_result, workspace_result = add_repository_to_workspace(
+            organization,
+            repository,
+            branch=branch,
+            title=title,
+            description=description,
+            tags=tags,
         )
-        .executor(["init", "verify"])
-        .execute()
-    )
-    utils.print_result(
-        env.resources.filter(
-            lambda resource: resource.path == "odoo-dev.code-workspace"
-        )
-        .executor(["update"])
-        .execute()
-    )
+    except ValueError as error:
+        env.console.print(str(error))
+        return
+    utils.print_result(repo_result)
+    utils.print_result(workspace_result)
 
 
 @app.command(name="remove")

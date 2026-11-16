@@ -1,6 +1,7 @@
 import json
 
 from otoolbox import env
+from otoolbox.addons.repositories import config
 from otoolbox.addons.repositories.config import _load_repository_list
 from otoolbox.addons.repositories.constants import REPOSITORIES_PATH
 
@@ -180,3 +181,14 @@ organization = "other-org"
             ],
         }
     ]
+
+
+def test_repository_resources_include_organization_tag_alias(monkeypatch):
+    added_resources = []
+    monkeypatch.setattr(
+        config.env, "add_resource", lambda **resource: added_resources.append(resource)
+    )
+
+    config._add_repo_to_resources({"organization": "oca", "repository": "server-tool"})
+
+    assert "org:oca" in added_resources[0]["tags"]

@@ -256,6 +256,53 @@ Base Tools
 
     otoolbox repo add oca/server-tools
 
+به‌روزرسانی مخزن‌ها
++++++++++++++++++++++++++++++
+
+هر مخزن در workspace یک resource است و می‌توان آن را با تگ نام سازمان/مخزن
+به‌صورت مستقل به‌روزرسانی کرد:
+
+.. code-block:: bash
+
+    otoolbox run update --tags oca/server-tool
+
+برای به‌روزرسانی تمام مخزن‌های یک سازمان از تگ ``org:<organization>`` استفاده
+کنید. برای نمونه:
+
+.. code-block:: bash
+
+    otoolbox run update --tags org:oca
+    otoolbox run update --tags org:odoo
+
+اگر تگی مشخص نکنید، فرآیند update روی تمام resourceهای تعریف‌شده در workspace
+اجرا می‌شود:
+
+.. code-block:: bash
+
+    otoolbox run update
+
+همین عملیات در MCP نیز با ابزارهای ``update_repository``،
+``update_organization`` و ``update_all_resources`` در دسترس عامل‌ها است.
+
+مدیریت محیط VS Code
+++++++++++++++++++++
+
+تنظیم‌های VS Code در منبع ``odoo-dev.code-workspace`` نگهداری می‌شوند. برای
+ایجاد یا بازسازی آن:
+
+.. code-block:: bash
+
+    otoolbox run init --tags odoo-dev.code-workspace
+
+برای به‌روزرسانی تنظیم‌های این منبع:
+
+.. code-block:: bash
+
+    otoolbox run update --tags odoo-dev.code-workspace
+
+همین عملیات در MCP با ابزارهای ``init_vscode_workspace`` و
+``update_vscode_workspace`` در دسترس عامل‌ها است.
+
 
 
 Automation scripts
@@ -364,5 +411,3 @@ Logs and Trubleshooting
 
 
 .. ODOONIX-AUTO-GENERATED-CONTENT-END
-
-
