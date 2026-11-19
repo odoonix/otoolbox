@@ -217,37 +217,8 @@ def command_run(
 ###################################################################
 
 
-def _load_application():
-    dotenv.load_dotenv(".env")
-    addons_list = addons.get_all_addons()
-    env.context.update({"addons": addons_list})
-
-    # load extensions
-    package = importlib.import_module("otoolbox.addons")
-    package.init()
-    app.add_typer(package.app, name=package.app.__cli_name__)
-
-    # Load other extensions
-    for addon in addons_list:
-        package = importlib.import_module(addon)
-        # Initialize the addon
-        if hasattr(package, "init"):
-            package.init(package)
-
-        # Load the CLI for the addon
-        if hasattr(package, "app"):
-            app.add_typer(package.app, name=package.app.__cli_name__)
-
-    # Post process for addons
-    for addon in addons_list:
-        package = importlib.import_module(addon)
-        # post_process the addon
-        if hasattr(package, "post_process"):
-            package.post_process(package)
-
-
 def _main():
-    _load_application()
+    utils.load_application()
     app()
 
 

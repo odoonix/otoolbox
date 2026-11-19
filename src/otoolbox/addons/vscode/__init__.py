@@ -40,6 +40,7 @@ from otoolbox.addons.vscode.extensions import (
     set_recommanded_extensions,
     verify_recommanded_extensions,
 )
+from . import mcp_conf
 
 
 ###################################################################
@@ -178,6 +179,26 @@ def init(addon):
         destroy=[utils.delete_file],
         verify=[utils.is_file, utils.is_readable],
         tags=["vscode", "odools"],
+        priority=RESOURCE_PRIORITY_EXTEND,
+    )
+
+    env.add_resource(
+        path=".mcp.json",
+        parent=".",
+        title="MCP Services",
+        description="Configuration file for MCP tools/services.",
+        init=[
+            utils.touch_file,
+            utils.constructor_copy_resource("addons/vscode/data/mcp.json"),
+            mcp_conf.set_otoolbox_mcp,
+        ],
+        update=[
+            utils.touch_file,
+            mcp_conf.set_otoolbox_mcp,
+        ],
+        destroy=[utils.delete_file],
+        verify=[utils.is_file, utils.is_readable],
+        tags=["mcp", "ai", "copilot", "kilocode"],
         priority=RESOURCE_PRIORITY_EXTEND,
     )
 

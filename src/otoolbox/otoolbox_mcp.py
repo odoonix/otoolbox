@@ -18,12 +18,14 @@ that matches the user's request:
 These operations change files and may run Git commands. Do not select a broader
 scope than requested. Report processor results and errors; never claim an
 operation succeeded when its processors failed.
-""".strip()
+"""
+import os
+from mcp.server.fastmcp import FastMCP
+from otoolbox import utils, env
+from otoolbox.constants import PROCESS_FAIL
 
 
 def _format_execution_result(results):
-    from otoolbox.constants import PROCESS_FAIL
-
     lines = []
     for processor_results, executor in results:
         for result, message, processor in processor_results:
@@ -36,8 +38,6 @@ def _format_execution_result(results):
 
 
 def _run_resources(step, tags, description):
-    from otoolbox import env
-
     resources = env.resources.filter(lambda resource: resource.has_tag(*tags))
     if not resources.resources:
         raise ValueError(f"No workspace resources matched {description}.")
@@ -66,14 +66,6 @@ def _update_resources(tags, description):
 
 def create_server():
     """Create the Otoolbox MCP server and register its tools."""
-    try:
-        from mcp.server.fastmcp import FastMCP
-    except ImportError as error:
-        raise RuntimeError(
-            'The MCP server dependency is missing. Install it with '
-            '`pip install "otoolbox[mcp]"`.'
-        ) from error
-
     server = FastMCP("otoolbox", instructions=SERVER_INSTRUCTIONS)
 
     @server.tool()
@@ -196,12 +188,8 @@ def create_server():
 
 def _main():
     """Run the MCP server over standard input and output."""
-    import os
-
-    from otoolbox import _load_application, env
-
     env.context["path"] = os.getcwd()
-    _load_application()
+    utils.load_application()
     create_server().run(transport="stdio")
 
 

@@ -1,3 +1,4 @@
+import importlib
 import os
 import logging
 import subprocess
@@ -5,10 +6,11 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
+import dotenv
 
-from otoolbox.base import Resource
-from otoolbox import env
-from otoolbox.constants import (
+from .base import Resource
+from .environment import env
+from .constants import (
     PROCESS_SUCCESS,
     PROCESS_FAIL,
     PROCESS_WAR,
@@ -359,3 +361,35 @@ def pipx_ensurepath(context: Resource):
     if result.returncode:
         raise RuntimeError(result.stderr)
     return PROCESS_SUCCESS, PROCESS_EMPTY_MESSAGE
+
+
+def load_application():
+    """Load application addons and set the runtime context."""
+    from otoolbox import addons, app
+
+    dotenv.load_dotenv(".env")
+    addons_list = addons.get_all_addons()
+    env.context.update({"addons": addons_list})
+
+    # load extensions
+    package = importlib.import_module("otoolbox.addons")
+    package.init()
+    app.add_typer(package.app, name=package.app.__cli_name__)
+
+    # Load other extensions
+    for addon in addons_list:
+        package = importlib.import_module(addon)
+        # Initialize the addon
+        if hasattr(package, "init"):
+            package.init(package)
+
+        # Load the CLI for the addon
+        if hasattr(package, "app"):
+            app.add_typer(package.app, name=package.app.__cli_name__)
+
+    # Post process for addons
+    for addon in addons_list:
+        package = importlib.import_module(addon)
+        # post_process the addon
+        if hasattr(package, "post_process"):
+            package.post_process(package)

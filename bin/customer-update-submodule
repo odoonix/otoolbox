@@ -55,6 +55,13 @@ Missing commit details are requested interactively.
 EOF
 }
 
+function require_option_value() {
+    if [[ $# -lt 2 || "$2" == -* ]]; then
+        echo "Option $1 requires a value." >&2
+        exit 2
+    fi
+}
+
 function read_commit_detail() {
     local variable="$1" prompt="$2" value
     while [[ ! "${!variable}" =~ [^[:space:]] ]]; do
@@ -110,15 +117,18 @@ while [[ $# -gt 0 ]]; do
             export DEBUG=true
             shift
             ;;
-        --task) 
-            TASK_KEY="$2" 
+        --task)
+            require_option_value "$@"
+            TASK_KEY="$2"
             shift 2
             ;;
-        --tag) 
+        --tag)
+            require_option_value "$@"
             TASK_TAG="$2"
             shift 2
             ;;
-        --message|-m) 
+        --message|-m)
+            require_option_value "$@"
             MESSAGE="$2"
             shift 2
             ;;

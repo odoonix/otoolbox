@@ -145,12 +145,20 @@ def add_repository_to_workspace(
         }
     )
 
-    repo_result = env.resources.filter(
-        lambda resource: resource.path == f"{organization}/{repository}"
-    ).executor(["init", "verify"]).execute()
-    workspace_result = env.resources.filter(
-        lambda resource: resource.path == "odoo-dev.code-workspace"
-    ).executor(["update"]).execute()
+    repo_result = (
+        env.resources.filter(
+            lambda resource: resource.path == f"{organization}/{repository}"
+        )
+        .executor(["init", "verify"])
+        .execute()
+    )
+    workspace_result = (
+        env.resources.filter(
+            lambda resource: resource.path == "odoo-dev.code-workspace"
+        )
+        .executor(["update"])
+        .execute()
+    )
     return (
         _materialize_execution_result(repo_result),
         _materialize_execution_result(workspace_result),

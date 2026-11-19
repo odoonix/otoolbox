@@ -1,11 +1,11 @@
 نصب و اتصال به VS Code
 ======================
 
-وابستگی MCP اختیاری است و به نصب معمول Otoolbox اضافه نشده است. برای نصب سرور:
+وابستگی MCP همراه نصب معمول Otoolbox نصب می‌شود:
 
 .. code-block:: console
 
-   pip install "otoolbox[mcp]"
+   pip install otoolbox
 
 پس از نصب، فرمان ``otoolbox-mcp`` در دسترس است.
 

@@ -31,5 +31,3 @@ otoolbox run update --tags odoo-dev.code-workspace
 ```
 
 با ای کار تمام تنظیم‌های مورد نیاز برای محیط کاری vscode به روز می‌شود.
-
-
