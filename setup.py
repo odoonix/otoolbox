@@ -30,6 +30,7 @@ def _platform_scripts():
         "bin/otoolbox-push-shielded",
         "bin/otoolbox-repo-add-all",
         "bin/otoolbox-repo-init",
+        "bin/otoolbox-sync-remot",
         "bin/otoolbox-sync-shielded",
         "bin/otoolbox-tests-by-repo",
     ]
