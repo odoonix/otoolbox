@@ -7,6 +7,7 @@ and VS Code workspace settings through lifecycle operations.
 
 The current working directory is the active workspace. Use the narrowest tool
 that matches the user's request:
+
 - Use add_github_repository to add and initialize a GitHub repository.
 - Use update_repository to update one organization/repository.
 - Use update_organization to update repositories from one GitHub organization.
@@ -23,6 +24,14 @@ import os
 from mcp.server.fastmcp import FastMCP
 from otoolbox import utils, env
 from otoolbox.constants import PROCESS_FAIL
+
+
+server = FastMCP(
+    name="otoolbox", 
+    instructions=SERVER_INSTRUCTIONS,
+    website_url=None,
+    icons=None,
+)
 
 
 def _format_execution_result(results):
@@ -64,133 +73,135 @@ def _update_resources(tags, description):
     return _run_resources("update", tags, description)
 
 
-def create_server():
-    """Create the Otoolbox MCP server and register its tools."""
-    server = FastMCP("otoolbox", instructions=SERVER_INSTRUCTIONS)
+@server.tool(
+        name="otoolbox_status",
+        title="OToolbox Status",
+        # annotations: ToolAnnotations | None = None,
+        # icons: list[Icon] | None = None,
+        # meta: dict[str, Any] | None = None,
+        structured_output=False,
+)
+def otoolbox_status() -> str:
+    """Check that the Otoolbox MCP server is available.
 
-    @server.tool()
-    def otoolbox_status() -> str:
-        """Check that the Otoolbox MCP server is available.
+    This tool takes no parameters and does not change the workspace.
+    """
+    return "Otoolbox MCP server is running."
 
-        This tool takes no parameters and does not change the workspace.
-        """
-        return "Otoolbox MCP server is running."
+@server.tool()
+def add_github_repository(organization: str, repository: str) -> str:
+    """Add and initialize a GitHub repository in the current Otoolbox workspace.
 
-    @server.tool()
-    def add_github_repository(organization: str, repository: str) -> str:
-        """Add and initialize a GitHub repository in the current Otoolbox workspace.
+    This registers the repository as a workspace resource, initializes and
+    verifies it, and updates the VS Code workspace configuration.
 
-        This registers the repository as a workspace resource, initializes and
-        verifies it, and updates the VS Code workspace configuration.
+    Args:
+        organization: GitHub organization name, such as "oca". Do not include
+            a URL or the repository name.
+        repository: Repository name in that organization, such as "server-tool".
+            Do not include the organization or a GitHub URL.
+    """
+    from otoolbox.addons.repositories import add_repository_to_workspace
 
-        Args:
-            organization: GitHub organization name, such as "oca". Do not include
-                a URL or the repository name.
-            repository: Repository name in that organization, such as "server-tool".
-                Do not include the organization or a GitHub URL.
-        """
-        from otoolbox.addons.repositories import add_repository_to_workspace
-
-        repo_results, workspace_results = add_repository_to_workspace(
-            organization,
-            repository,
+    repo_results, workspace_results = add_repository_to_workspace(
+        organization,
+        repository,
+    )
+    details = _format_execution_result(repo_results)
+    details.extend(_format_execution_result(workspace_results))
+    if not details:
+        return (
+            f"No processor results were returned for "
+            f"{organization}/{repository}; verify the workspace state."
         )
-        details = _format_execution_result(repo_results)
-        details.extend(_format_execution_result(workspace_results))
-        if not details:
-            return (
-                f"No processor results were returned for "
-                f"{organization}/{repository}; verify the workspace state."
-            )
-        return "\n".join(details)
+    return "\n".join(details)
 
-    @server.tool()
-    def update_repository(organization: str, repository: str) -> str:
-        """Update one repository resource in the active Otoolbox workspace.
+@server.tool()
+def update_repository(organization: str, repository: str) -> str:
+    """Update one repository resource in the active Otoolbox workspace.
 
-        Args:
-            organization: GitHub organization name, such as "oca". Pass only the
-                organization name, not a URL or an "org:" tag.
-            repository: Repository name in that organization, such as "server-tool".
-                Pass only the repository name, not a URL or "organization/repository".
-        """
-        from otoolbox.addons.repositories import extract_github_info
+    Args:
+        organization: GitHub organization name, such as "oca". Pass only the
+            organization name, not a URL or an "org:" tag.
+        repository: Repository name in that organization, such as "server-tool".
+            Pass only the repository name, not a URL or "organization/repository".
+    """
+    from otoolbox.addons.repositories import extract_github_info
 
-        organization, repository, message = extract_github_info(
-            f"{organization}/{repository}"
-        )
-        if message:
-            raise ValueError(message)
-        organization = organization.lower()
-        repository = repository.lower()
-        return _update_resources(
-            [f"{organization}/{repository}"],
-            f"repository {organization}/{repository}",
-        )
+    organization, repository, message = extract_github_info(
+        f"{organization}/{repository}"
+    )
+    if message:
+        raise ValueError(message)
+    organization = organization.lower()
+    repository = repository.lower()
+    return _update_resources(
+        [f"{organization}/{repository}"],
+        f"repository {organization}/{repository}",
+    )
 
-    @server.tool()
-    def update_organization(organization: str) -> str:
-        """Update all repository resources belonging to one GitHub organization.
+@server.tool()
+def update_organization(organization: str) -> str:
+    """Update all repository resources belonging to one GitHub organization.
 
-        Args:
-            organization: GitHub organization name, such as "oca" or "odoo".
-                Pass only the organization name; do not include "org:", a
-                repository name, or a GitHub URL.
-        """
-        from otoolbox.addons.repositories import extract_github_info
+    Args:
+        organization: GitHub organization name, such as "oca" or "odoo".
+            Pass only the organization name; do not include "org:", a
+            repository name, or a GitHub URL.
+    """
+    from otoolbox.addons.repositories import extract_github_info
 
-        organization, _, message = extract_github_info(f"{organization}/repository")
-        if message:
-            raise ValueError(message)
-        organization = organization.lower()
-        return _update_resources(
-            [f"org:{organization}"],
-            f"organization {organization}",
-        )
+    organization, _, message = extract_github_info(f"{organization}/repository")
+    if message:
+        raise ValueError(message)
+    organization = organization.lower()
+    return _update_resources(
+        [f"org:{organization}"],
+        f"organization {organization}",
+    )
 
-    @server.tool()
-    def update_all_resources() -> str:
-        """Update every resource defined in the active Otoolbox workspace.
+@server.tool()
+def update_all_resources() -> str:
+    """Update every resource defined in the active Otoolbox workspace.
 
-        This tool takes no parameters. It has a broad effect; use it only when
-        the user requests an update of the entire workspace.
-        """
-        return _update_resources([], "all workspace resources")
+    This tool takes no parameters. It has a broad effect; use it only when
+    the user requests an update of the entire workspace.
+    """
+    return _update_resources([], "all workspace resources")
 
-    @server.tool()
-    def init_vscode_workspace() -> str:
-        """Create or recreate VS Code settings for the active Otoolbox workspace.
+@server.tool()
+def init_vscode_workspace() -> str:
+    """Create or recreate VS Code settings for the active Otoolbox workspace.
 
-        This runs the init lifecycle step on the "odoo-dev.code-workspace"
-        resource only. It takes no parameters.
-        """
-        return _run_resources(
-            "init",
-            ["odoo-dev.code-workspace"],
-            "the VS Code workspace resource",
-        )
+    This runs the init lifecycle step on the "odoo-dev.code-workspace"
+    resource only. It takes no parameters.
+    """
+    return _run_resources(
+        "init",
+        ["odoo-dev.code-workspace"],
+        "the VS Code workspace resource",
+    )
 
-    @server.tool()
-    def update_vscode_workspace() -> str:
-        """Refresh VS Code settings for the active Otoolbox workspace.
+@server.tool()
+def update_vscode_workspace() -> str:
+    """Refresh VS Code settings for the active Otoolbox workspace.
 
-        This runs the update lifecycle step on the "odoo-dev.code-workspace"
-        resource only. It takes no parameters.
-        """
-        return _run_resources(
-            "update",
-            ["odoo-dev.code-workspace"],
-            "the VS Code workspace resource",
-        )
+    This runs the update lifecycle step on the "odoo-dev.code-workspace"
+    resource only. It takes no parameters.
+    """
+    return _run_resources(
+        "update",
+        ["odoo-dev.code-workspace"],
+        "the VS Code workspace resource",
+    )
 
-    return server
 
 
 def _main():
     """Run the MCP server over standard input and output."""
     env.context["path"] = os.getcwd()
     utils.load_application()
-    create_server().run(transport="stdio")
+    server.run(transport="stdio")
 
 
 if __name__ == "__main__":

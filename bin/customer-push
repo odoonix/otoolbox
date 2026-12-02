@@ -14,7 +14,6 @@
 #############################################################################
 set -e
 
-# Resolve the script's directory, handling symlinks and aliases
 function resolve_script_path() {
     local source="${BASH_SOURCE[0]}"
     while [[ -L "$source" ]]; do
@@ -26,51 +25,52 @@ function resolve_script_path() {
     echo "$(cd -P "$(dirname "$source")" >/dev/null 2>&1 && pwd)"
 }
 
-# Load common functions and variables
 SCRIPT_PATH=$(resolve_script_path)
 source "$SCRIPT_PATH/otoolbox-common"
 source "$SCRIPT_PATH/customer-common"
 
-VERBOSE=false
-DEBUG=false
+VERBOSE=${VERBOSE:-false}
+DEBUG=${DEBUG:-false}
 POSITIONAL_ARGS=()
 
 function show_help() {
     cat << EOF
-Usage: $(basename "$0") [OPTIONS] [ORG/REPO]
+Usage: $(basename "$0") [OPTIONS] [CUSTOMER_ID]
 
-Update a customer repository and its git submodules to the latest version.
+Update and push a customer workspace and its Git submodules.
 
 OPTIONS:
-  --help, -h      Show this help message and exit
-  --verbose       Enable verbose output
-  --debug         Enable debug mode
-  --tag TAG       Commit tag: FIX (fix), UP (update), INIT (initialization),
-                  or CP (checkpoint; development will continue)
-  --task KEY      Task key from the Moonsun task manager
-  --message, -m MESSAGE
-                  Commit message
+  --workspace PATH      Customer workspace path (WORKSPACE)
+  --workspace-root PATH Parent directory for workspaces (default: ~/Workspaces)
+  --help, -h            Show this help message and exit
+  --verbose             Enable verbose output
+  --debug               Enable debug mode
+  --tag TAG             Commit tag: FIX, UP, INIT, or CP
+  --task KEY            Task key from the Moonsun task manager
+  --message, -m MESSAGE Commit message
 
 Missing commit details are requested interactively.
 EOF
 }
 
 function require_option_value() {
-    if [[ $# -lt 2 || "$2" == -* ]]; then
-        echo "Option $1 requires a value." >&2
+    if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+        _ot_log_error "Option $1 requires a value."
         exit 2
     fi
 }
 
 function read_commit_detail() {
-    local variable="$1" prompt="$2" value
+    local variable="$1"
+    local prompt="$2"
+    local value=""
     while [[ ! "${!variable}" =~ [^[:space:]] ]]; do
         if [[ ! -t 0 ]]; then
-            echo "Missing $variable; an interactive terminal is required." >&2
+            _ot_log_error "Missing $variable; an interactive terminal is required."
             return 1
         fi
         if ! read -r -p "$prompt" value; then
-            echo "Unable to read $variable." >&2
+            _ot_log_error "Unable to read $variable."
             return 1
         fi
         printf -v "$variable" '%s' "$value"
@@ -87,10 +87,8 @@ function load_commit_details() {
         case "$TASK_TAG" in
             FIX|UP|INIT|CP) break ;;
             *)
-                echo "Invalid tag: $TASK_TAG. Choose FIX, UP, INIT, or CP." >&2
-                if [[ ! -t 0 ]]; then
-                    return 1
-                fi
+                _ot_log_error "Invalid tag: $TASK_TAG. Choose FIX, UP, INIT, or CP."
+                [[ -t 0 ]] || return 1
                 TASK_TAG=""
                 ;;
         esac
@@ -108,13 +106,22 @@ while [[ $# -gt 0 ]]; do
             show_help
             exit 0
             ;;
+        --workspace|--workspace-root)
+            require_option_value "$@"
+            if [[ "$1" == "--workspace" ]]; then
+                WORKSPACE="$2"
+            else
+                WORKSPACE_ROOT="$2"
+            fi
+            shift 2
+            ;;
         --verbose)
-            export VERBOSE=true
+            VERBOSE=true
             shift
             ;;
         --debug)
-            export VERBOSE=true
-            export DEBUG=true
+            VERBOSE=true
+            DEBUG=true
             shift
             ;;
         --task)
@@ -134,14 +141,11 @@ while [[ $# -gt 0 ]]; do
             ;;
         --)
             shift
-            while [[ $# -gt 0 ]]; do
-                POSITIONAL_ARGS+=("$1")
-                shift
-            done
+            POSITIONAL_ARGS+=("$@")
             break
             ;;
         -*)
-            echo "Unknown option: $1" >&2
+            _ot_log_error "Unknown option: $1"
             show_help >&2
             exit 2
             ;;
@@ -152,38 +156,40 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-_ot_init
+if [[ ${#POSITIONAL_ARGS[@]} -gt 1 ]]; then
+    _ot_log_error "Expected at most one CUSTOMER_ID argument."
+    exit 2
+fi
+if [[ ${#POSITIONAL_ARGS[@]} -eq 1 ]]; then
+    CUSTOMER_ID="${POSITIONAL_ARGS[0]}"
+fi
 
-customer_load_working_dir "${POSITIONAL_ARGS[@]}"
-customer_init_working_dir "$CUSTOMER_DIR"
+WORKSPACE_ROOT=${WORKSPACE_ROOT:-"$HOME/Workspaces"}
+customer_load_working_dir "${CUSTOMER_ID:-}" || exit $?
 customer_load_env_file "$CUSTOMER_DIR"
-
-
 load_commit_details
-
-
-cd "$CUSTOMER_DIR"
 customer_print_info
 
-# Prompt user for confirmation before proceeding
-if [ -t 0 ]; then
-    CURRENT_BRANCH="$(git -C "$CUSTOMER_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")"
-    _ot_log_info "About to update customer software in '$CUSTOMER_DIR' (branch: $CURRENT_BRANCH)."
-    read -r -p "Are you sure you want to continue? [y/N] " answer
-    case "$answer" in
-        [Yy]|[Yy][Ee][Ss]) ;;
-        *) _ot_log_info "Aborted by user." >&2; exit 0 ;;
-    esac
-else
-    echo "No interactive terminal detected. Aborting — confirmation required." >&2
+if [[ ! -t 0 ]]; then
+    _ot_log_error "No interactive terminal detected. Aborting: confirmation required."
     exit 1
 fi
 
+CURRENT_BRANCH=$(git -C "$CUSTOMER_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
+_ot_log_info "About to update '$CUSTOMER_DIR' (branch: $CURRENT_BRANCH)."
+read -r -p "Are you sure you want to continue? [y/N] " answer
+case "$answer" in
+    [Yy]|[Yy][Ee][Ss]) ;;
+    *) _ot_log_info "Aborted by user."; exit 0 ;;
+esac
 
-
-_ot_log_debug "Starting customer update process in directory: $CUSTOMER_DIR"
-_ot_run_as_worker git pull
-_ot_run_as_worker git submodule update --remote
-_ot_run_as_worker git add -A
-_ot_run_as_worker git commit -m "[$TASK_TAG][$TASK_KEY] $MESSAGE"
-_ot_run_as_worker git push
+cd "$CUSTOMER_DIR"
+_ot_log_debug "Updating and pushing workspace: $CUSTOMER_DIR"
+git pull
+git add -A
+if ! git diff --cached --quiet; then
+    git commit -m "[$TASK_TAG][$TASK_KEY] $MESSAGE"
+else
+    _ot_log_info "No new workspace changes to commit."
+fi
+git push --recurse-submodules=on-demand

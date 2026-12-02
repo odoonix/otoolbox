@@ -14,7 +14,6 @@
 #############################################################################
 set -e
 
-# Resolve the script's directory, handling symlinks and aliases
 function resolve_script_path() {
     local source="${BASH_SOURCE[0]}"
     while [[ -L "$source" ]]; do
@@ -26,27 +25,35 @@ function resolve_script_path() {
     echo "$(cd -P "$(dirname "$source")" >/dev/null 2>&1 && pwd)"
 }
 
-# Load common functions and variables
 SCRIPT_PATH=$(resolve_script_path)
 source "$SCRIPT_PATH/otoolbox-common"
 source "$SCRIPT_PATH/customer-common"
 
-VERBOSE=false
-DEBUG=false
+VERBOSE=${VERBOSE:-false}
+DEBUG=${DEBUG:-false}
 POSITIONAL_ARGS=()
 
 function show_help() {
     cat << EOF
-Usage: $(basename "$0") [OPTIONS] [ORG/REPO]
+Usage: $(basename "$0") [OPTIONS] [CUSTOMER_ID]
 
-Display information about a customer repository.
+Display information about a customer workspace. Without CUSTOMER_ID, available
+workspace directories are listed for selection.
 
 OPTIONS:
-  --help, -h      Show this help message and exit
-  --verbose       Enable verbose output
-  --debug         Enable debug mode
-
+  --workspace PATH      Customer workspace path (WORKSPACE)
+  --workspace-root PATH Parent directory for workspaces (default: ~/Workspaces)
+  --help, -h            Show this help message and exit
+  --verbose             Enable verbose output
+  --debug               Enable debug mode
 EOF
+}
+
+function require_option_value() {
+    if [[ $# -lt 2 || -z "$2" ]]; then
+        _ot_log_error "Option $1 requires a value."
+        exit 2
+    fi
 }
 
 while [[ $# -gt 0 ]]; do
@@ -55,25 +62,31 @@ while [[ $# -gt 0 ]]; do
             show_help
             exit 0
             ;;
+        --workspace|--workspace-root)
+            require_option_value "$@"
+            if [[ "$1" == "--workspace" ]]; then
+                WORKSPACE="$2"
+            else
+                WORKSPACE_ROOT="$2"
+            fi
+            shift 2
+            ;;
         --verbose)
-            export VERBOSE=true
+            VERBOSE=true
             shift
             ;;
         --debug)
-            export VERBOSE=true
-            export DEBUG=true
+            VERBOSE=true
+            DEBUG=true
             shift
             ;;
         --)
             shift
-            while [[ $# -gt 0 ]]; do
-                POSITIONAL_ARGS+=("$1")
-                shift
-            done
+            POSITIONAL_ARGS+=("$@")
             break
             ;;
         -*)
-            echo "Unknown option: $1" >&2
+            _ot_log_error "Unknown option: $1"
             show_help >&2
             exit 2
             ;;
@@ -84,18 +97,24 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-_ot_init
-
-customer_load_working_dir "${POSITIONAL_ARGS[@]}"
-customer_init_working_dir "$CUSTOMER_DIR"
-customer_load_env_file "$CUSTOMER_DIR"
-
-
-if [[ ! -d "$CUSTOMER_DIR/.git" ]]; then
-    _ot_log_error "Repository not found: $CUSTOMER_DIR. Attempting to clone..."
-    _ot_log_error "Init the customer repository by customer-init.sh before running this command."
-    exit 25
+if [[ ${#POSITIONAL_ARGS[@]} -gt 1 ]]; then
+    _ot_log_error "Expected at most one CUSTOMER_ID argument."
+    exit 2
+fi
+if [[ ${#POSITIONAL_ARGS[@]} -eq 1 ]]; then
+    CUSTOMER_ID="${POSITIONAL_ARGS[0]}"
 fi
 
-customer_load_env_file "$CUSTOMER_DIR"
+WORKSPACE_ROOT=${WORKSPACE_ROOT:-"$HOME/Workspaces"}
+customer_load_working_dir "${CUSTOMER_ID:-}" || exit $?
+
+ENV_FILE="$CUSTOMER_DIR/moonsun.env"
+if [[ ! -f "$ENV_FILE" ]]; then
+    _ot_log_error "Customer configuration not found: $ENV_FILE"
+    _ot_log_error "Run customer-config ${CUSTOMER_ID} to create it."
+    exit 1
+fi
+
+# shellcheck source=/dev/null
+source "$ENV_FILE"
 customer_print_info

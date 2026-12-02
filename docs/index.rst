@@ -30,6 +30,7 @@ Contents
    :maxdepth: 2
 
    Overview <readme>
+   Customer Commands <customer/index>
    MCP Server <mcp/index>
    Contributions & Help <contributing>
    License <license>

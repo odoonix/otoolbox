@@ -36,7 +36,7 @@ function customer_select_repository() {
     local i=""
 
     while true; do
-        printf "Available repositories:\n" >&2
+        printf "Available customer workspaces:\n" >&2
         for i in "${!repos[@]}"; do
             if (( i == selected )); then
                 printf "  > %s\n" "${repos[i]}" >&2
@@ -77,108 +77,62 @@ function customer_select_repository() {
 }
 
 
-function customer_get_root_dir() {
-    if [[ -n "${CUSTOMER_ROOT_DIR-}" ]]; then
-        if [[ ! -d "$CUSTOMER_ROOT_DIR" ]]; then
-            echo "Error: CUSTOMER_ROOT_DIR is set but is not a directory: $CUSTOMER_ROOT_DIR" >&2
-            return 1
-        fi
-        if [[ -z "$SCRIPT_DIR" ]]; then
-            echo "Error: cannot resolve absolute path of CUSTOMER_ROOT_DIR: $CUSTOMER_ROOT_DIR" >&2
-            return 1
-        fi
-        printf '%s\n' "$CUSTOMER_ROOT_DIR"
-    else
-        pwd
-    fi
-}
-
-
 function customer_load_working_dir() {
-    CUSTOMER_ROOT_DIR=$(customer_get_root_dir) || exit 1
+    local requested_customer="${1:-}"
+    local candidate=""
+    local workspace_name=""
 
+    CUSTOMER_ROOT_DIR=${CUSTOMER_ROOT_DIR:-${WORKSPACE_ROOT:-"$HOME/Workspaces"}}
+    if [[ ! -d "$CUSTOMER_ROOT_DIR" ]]; then
+        _ot_log_error "Workspace root not found: $CUSTOMER_ROOT_DIR"
+        return 1
+    fi
 
-
-    if [[ $# -lt 1 ]]; then
-
-        # discover all org/repo directories (exactly two levels deep) that are git repositories
-        mapfile -t _candidate_paths < <(find "$CUSTOMER_ROOT_DIR" -mindepth 2 -maxdepth 2 -type d -print 2>/dev/null | sort)
-
+    if [[ -n "${WORKSPACE:-}" ]]; then
+        candidate="$WORKSPACE"
+    elif [[ -n "$requested_customer" ]]; then
+        if [[ "$requested_customer" == /* ]]; then
+            candidate="$requested_customer"
+        elif [[ "$requested_customer" == workspace_* ]]; then
+            candidate="$CUSTOMER_ROOT_DIR/$requested_customer"
+        else
+            candidate="$CUSTOMER_ROOT_DIR/workspace_$requested_customer"
+        fi
+    else
         repos=()
-        for _p in "${_candidate_paths[@]}"; do
-            # relative form ORG/REPO
-            rel="${_p#"$CUSTOMER_ROOT_DIR"/}"
-            # ensure it's a git repository
-            if [[ -d "$_p/.git" ]] || git -C "$_p" rev-parse --git-dir >/dev/null 2>&1; then
-                repos+=("$rel")
+        for candidate in "$CUSTOMER_ROOT_DIR"/workspace_*; do
+            [[ -d "$candidate" ]] || continue
+            if [[ -d "$candidate/.git" || -f "$candidate/.git" ]] ||
+                git -C "$candidate" rev-parse --git-dir >/dev/null 2>&1; then
+                repos+=("$(basename "$candidate")")
             fi
         done
 
         if [[ ${#repos[@]} -eq 0 ]]; then
-            echo "Error: no repositories found under $CUSTOMER_ROOT_DIR" >&2
-            exit 1
+            _ot_log_error "No customer workspaces found under $CUSTOMER_ROOT_DIR"
+            return 1
         fi
-
-        # if only one repo, select it automatically
         if [[ ${#repos[@]} -eq 1 ]]; then
-            REPO_INPUT="${repos[0]}"
-            ORG="${REPO_INPUT%%/*}"
-            REPO="${REPO_INPUT##*/}"
-            CLONE_URL="git@github.com:${ORG}/${REPO}.git"
-            CUSTOMER_DIR="$CUSTOMER_ROOT_DIR/$ORG/$REPO"
+            candidate="$CUSTOMER_ROOT_DIR/${repos[0]}"
         else
-            CUSTOMER_DIR=$(customer_select_repository) || {
-                echo "Aborted."
-                exit 1
-            }
-
-            ORG=$(basename "$(dirname "$CUSTOMER_DIR")")
-            REPO=$(basename "$CUSTOMER_DIR")
-            CLONE_URL="git@github.com:${ORG}/${REPO}.git"
+            candidate=$(customer_select_repository) || return 1
         fi
-
-
-    else
-        REPO_INPUT="$1"
-        ORG=""
-        REPO=""
-        CLONE_URL=""
-        if [[ "$REPO_INPUT" =~ ^git@github\.com:([^/]+)/([^/]+)\.git$ ]]; then
-            ORG="${BASH_REMATCH[1]}"
-            REPO="${BASH_REMATCH[2]}"
-            CLONE_URL="$REPO_INPUT"
-        elif [[ "$REPO_INPUT" =~ ^([^/]+)/([^/]+)$ ]]; then
-            ORG="${BASH_REMATCH[1]}"
-            REPO="${BASH_REMATCH[2]}"
-            CLONE_URL="git@github.com:${ORG}/${REPO}.git"
-        else
-            echo "Error: invalid repository format." >&2
-            exit 1
-        fi
-        CUSTOMER_DIR="$CUSTOMER_ROOT_DIR/$ORG/$REPO"
     fi
 
-    # CUSTOMER_ROOT_DIR must not be one of SCRIPT_DIR or WORKSPACE_ROOT
-    if [[ "$CUSTOMER_ROOT_DIR" == "$SCRIPT_DIR" ]]; then
-        echo "$SCRIPT_DIR"
-        echo "Error: CUSTOMER_ROOT_DIR cannot be the same as SCRIPT_DIR: $SCRIPT_DIR" >&2
-        exit 1
+    if [[ ! -d "$candidate" ]]; then
+        _ot_log_error "Customer workspace not found: $candidate"
+        return 1
     fi
-    if [[ "$CUSTOMER_ROOT_DIR" == "$WORKSPACE_ROOT" ]]; then
-        echo "$WORKSPACE_ROOT"
-        echo "Error: CUSTOMER_ROOT_DIR cannot be the same as WORKSPACE_ROOT: $WORKSPACE_ROOT" >&2
-        exit 1
+    if [[ ! -d "$candidate/.git" && ! -f "$candidate/.git" ]] &&
+        ! git -C "$candidate" rev-parse --git-dir >/dev/null 2>&1; then
+        _ot_log_error "Customer workspace is not a Git repository: $candidate"
+        return 1
     fi
 
-    # add save working directory to global safe.directory config to avoid git warnings and errors
-    # when running as different users
-    if ! git config --global --get-all safe.directory | grep -qxF "$CUSTOMER_DIR"; then
-        git config --global --add safe.directory "$CUSTOMER_DIR"
-    fi
-    if ! _ot_run_as_worker git config --global --get-all safe.directory | grep -qxF "$CUSTOMER_DIR"; then
-        _ot_run_as_worker git config --global --add safe.directory "$CUSTOMER_DIR"
-    fi
-
+    workspace_name=$(basename "$candidate")
+    CUSTOMER_ID=${workspace_name#workspace_}
+    CUSTOMER_DIR=$(cd "$candidate" && pwd -P)
+    WORKSPACE="$CUSTOMER_DIR"
 }
 
 
@@ -211,20 +165,20 @@ function customer_load_env_file() {
 
 
 function customer_print_info() {
-    # Load remote branch names
-    export BRANCH=$(git -C "$CUSTOMER_DIR" branch -r 2>/dev/null | sed 's/^[ *]*//;s/ ->.*$//' | sort)
-    export REMOTE_REPO=$(git remote -v)
-    # Load current branch name of the repository
+    BRANCH=$(git -C "$CUSTOMER_DIR" branch -r 2>/dev/null | sed 's/^[ *]*//;s/ ->.*$//' | sort)
+    REMOTE_REPO=$(git -C "$CUSTOMER_DIR" remote -v 2>/dev/null || true)
     CURRENT_BRANCH=$(git -C "$CUSTOMER_DIR" branch --show-current 2>/dev/null)
     if [[ -n "$CURRENT_BRANCH" ]]; then
         BRANCH="${BRANCH//$CURRENT_BRANCH/($CURRENT_BRANCH)}"
     fi
+
     echo "==================================================="
-    echo "Customer Name   : $CUSTOMER_NAME"
-    echo "Odoo Branch     : $CUSTOMER_BRANCH"
-    echo "Working DIR     : $CUSTOMER_DIR"
+    echo "Customer ID     : ${CUSTOMER_ID:-${CUSTOMER_NAME:-}}"
+    echo "Customer Name   : ${CUSTOMER_NAME:-}"
+    echo "Odoo Branch     : ${CUSTOMER_BRANCH:-}"
+    echo "Workspace       : $CUSTOMER_DIR"
     echo "Current Branch  : $CURRENT_BRANCH"
-    echo "Branchs         : "
+    echo "Branches        :"
     echo "$BRANCH"
     echo "==================================================="
     echo "Remote Repositories:"

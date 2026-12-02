@@ -14,7 +14,6 @@
 #############################################################################
 set -e
 
-# Resolve the script's directory, handling symlinks and aliases
 function resolve_script_path() {
     local source="${BASH_SOURCE[0]}"
     while [[ -L "$source" ]]; do
@@ -26,14 +25,127 @@ function resolve_script_path() {
     echo "$(cd -P "$(dirname "$source")" >/dev/null 2>&1 && pwd)"
 }
 
-# Load common functions and variables
 SCRIPT_PATH=$(resolve_script_path)
 source "$SCRIPT_PATH/otoolbox-common"
-source "$SCRIPT_PATH/customer-common"
 
-_ot_init
-_ot_switch_to_worker
-customer_load_working_dir "$@"
-customer_init_working_dir "$CUSTOMER_DIR"
-NANO_BIN="$(command -v nano)"
-$NANO_BIN "$CUSTOMER_DIR/moonsun.env"
+VERBOSE=${VERBOSE:-false}
+DEBUG=${DEBUG:-false}
+POSITIONAL_ARGS=()
+EDITOR_OVERRIDE=""
+
+function show_help() {
+    cat << EOF
+Usage: $(basename "$0") [OPTIONS] [CUSTOMER_ID]
+
+Create or update moonsun.env in a customer development workspace.
+
+OPTIONS:
+  --workspace PATH      Customer workspace path (WORKSPACE)
+  --workspace-root PATH Parent directory for workspaces (WORKSPACE_ROOT)
+  --editor COMMAND      Editor command (VISUAL, EDITOR, or nano)
+  --help, -h            Show this help message and exit
+  --verbose             Enable verbose output
+  --debug               Enable debug mode
+EOF
+}
+
+function require_option_value() {
+    if [[ $# -lt 2 || -z "$2" ]]; then
+        _ot_log_error "Option $1 requires a value."
+        exit 2
+    fi
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --help|-h)
+            show_help
+            exit 0
+            ;;
+        --workspace|--workspace-root|--editor)
+            require_option_value "$@"
+            case "$1" in
+                --workspace) WORKSPACE="$2" ;;
+                --workspace-root) WORKSPACE_ROOT="$2" ;;
+                --editor) EDITOR_OVERRIDE="$2" ;;
+            esac
+            shift 2
+            ;;
+        --verbose)
+            VERBOSE=true
+            shift
+            ;;
+        --debug)
+            VERBOSE=true
+            DEBUG=true
+            shift
+            ;;
+        --)
+            shift
+            POSITIONAL_ARGS+=("$@")
+            break
+            ;;
+        -*)
+            _ot_log_error "Unknown option: $1"
+            show_help >&2
+            exit 2
+            ;;
+        *)
+            POSITIONAL_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+if [[ ${#POSITIONAL_ARGS[@]} -gt 1 ]]; then
+    _ot_log_error "Expected at most one CUSTOMER_ID argument."
+    exit 2
+fi
+if [[ ${#POSITIONAL_ARGS[@]} -eq 1 ]]; then
+    CUSTOMER_ID="${POSITIONAL_ARGS[0]}"
+fi
+
+CUSTOMER_ID=${CUSTOMER_ID:-}
+WORKSPACE_ROOT=${WORKSPACE_ROOT:-"$HOME/Workspaces"}
+if [[ -z "${WORKSPACE:-}" ]]; then
+    if [[ -z "$CUSTOMER_ID" ]]; then
+        _ot_log_error "CUSTOMER_ID or WORKSPACE is required."
+        exit 2
+    fi
+    WORKSPACE="$WORKSPACE_ROOT/workspace_$CUSTOMER_ID"
+fi
+
+if [[ ! -d "$WORKSPACE" ]]; then
+    _ot_log_error "Customer workspace not found: $WORKSPACE"
+    exit 1
+fi
+if [[ ! -d "$WORKSPACE/.git" && ! -f "$WORKSPACE/.git" ]]; then
+    _ot_log_error "Customer workspace is not a Git repository: $WORKSPACE"
+    exit 1
+fi
+
+ENV_FILE="$WORKSPACE/moonsun.env"
+if [[ ! -e "$ENV_FILE" ]]; then
+    touch "$ENV_FILE"
+    _ot_log_info "Created $ENV_FILE"
+fi
+
+EDITOR_COMMAND=${EDITOR_OVERRIDE:-${VISUAL:-${EDITOR:-}}}
+if [[ -z "$EDITOR_COMMAND" ]]; then
+    if command -v nano >/dev/null 2>&1; then
+        EDITOR_COMMAND="nano"
+    elif command -v vi >/dev/null 2>&1; then
+        EDITOR_COMMAND="vi"
+    else
+        _ot_log_error "No editor found. Set VISUAL or EDITOR, or pass --editor."
+        exit 1
+    fi
+fi
+
+read -r -a EDITOR_ARGUMENTS <<< "$EDITOR_COMMAND"
+if [[ ${#EDITOR_ARGUMENTS[@]} -eq 0 ]] || ! command -v "${EDITOR_ARGUMENTS[0]}" >/dev/null 2>&1; then
+    _ot_log_error "Editor command not found: ${EDITOR_ARGUMENTS[0]:-$EDITOR_COMMAND}"
+    exit 1
+fi
+
+"${EDITOR_ARGUMENTS[@]}" "$ENV_FILE"

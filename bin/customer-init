@@ -14,7 +14,6 @@
 #############################################################################
 set -e
 
-# Resolve the script's directory, handling symlinks and aliases
 function resolve_script_path() {
     local source="${BASH_SOURCE[0]}"
     while [[ -L "$source" ]]; do
@@ -26,27 +25,41 @@ function resolve_script_path() {
     echo "$(cd -P "$(dirname "$source")" >/dev/null 2>&1 && pwd)"
 }
 
-# Load common functions and variables
 SCRIPT_PATH=$(resolve_script_path)
 source "$SCRIPT_PATH/otoolbox-common"
-source "$SCRIPT_PATH/customer-common"
 
-VERBOSE=false
-DEBUG=false
+VERBOSE=${VERBOSE:-false}
+DEBUG=${DEBUG:-false}
 POSITIONAL_ARGS=()
 
 function show_help() {
     cat << EOF
-Usage: $(basename "$0") [OPTIONS] [ORG/REPO]
+Usage: $(basename "$0") [OPTIONS] [CUSTOMER_ID]
 
-Initialize customer repository and clone it if missing.
+Initialize a customer development workspace. Options override environment variables.
 
 OPTIONS:
-  --help, -h      Show this help message and exit
-  --verbose       Enable verbose output
-  --debug         Enable debug mode
-
+  --customer-id ID         Customer identifier (CUSTOMER_ID)
+  --customer-git URL       Customer repository URL (CUSTOMER_GIT)
+  --workspace-git URL      Workspace repository URL (CUSTOMER_WORKSPACE_GIT)
+  --workspace-root PATH    Parent directory for workspaces (WORKSPACE_ROOT)
+  --ssh-key PATH           SSH private key (CUSTOM_KEY)
+  --user-name NAME         Git author name (USER_ACCOUNT)
+  --user-email EMAIL       Git author email (USER_EMAIL)
+  --odoo-source PATH       Odoo source directory (ODOO_SOURCE)
+  --odoo-ai-git URL        Odoo AI repository URL (ODOO_AI_GIT)
+  --odoo-ai-branch BRANCH  Odoo AI branch (ODOO_AI_BRANCH)
+  --help, -h               Show this help message and exit
+  --verbose                Enable verbose output
+  --debug                  Enable debug mode
 EOF
+}
+
+function require_option_value() {
+    if [[ $# -lt 2 || -z "$2" ]]; then
+        _ot_log_error "Option $1 requires a value."
+        exit 2
+    fi
 }
 
 while [[ $# -gt 0 ]]; do
@@ -55,25 +68,39 @@ while [[ $# -gt 0 ]]; do
             show_help
             exit 0
             ;;
+        --customer-id|--customer-git|--workspace-git|--workspace-root|--ssh-key|--user-name|\
+        --user-email|--odoo-source|--odoo-ai-git|--odoo-ai-branch)
+            require_option_value "$@"
+            case "$1" in
+                --customer-id) CUSTOMER_ID="$2" ;;
+                --customer-git) CUSTOMER_GIT="$2" ;;
+                --workspace-git) CUSTOMER_WORKSPACE_GIT="$2" ;;
+                --workspace-root) WORKSPACE_ROOT="$2" ;;
+                --ssh-key) CUSTOM_KEY="-i $2" ;;
+                --user-name) USER_ACCOUNT="$2" ;;
+                --user-email) USER_EMAIL="$2" ;;
+                --odoo-source) ODOO_SOURCE="$2" ;;
+                --odoo-ai-git) ODOO_AI_GIT="$2" ;;
+                --odoo-ai-branch) ODOO_AI_BRANCH="$2" ;;
+            esac
+            shift 2
+            ;;
         --verbose)
-            export VERBOSE=true
+            VERBOSE=true
             shift
             ;;
         --debug)
-            export VERBOSE=true
-            export DEBUG=true
+            VERBOSE=true
+            DEBUG=true
             shift
             ;;
         --)
             shift
-            while [[ $# -gt 0 ]]; do
-                POSITIONAL_ARGS+=("$1")
-                shift
-            done
+            POSITIONAL_ARGS+=("$@")
             break
             ;;
         -*)
-            echo "Unknown option: $1" >&2
+            _ot_log_error "Unknown option: $1"
             show_help >&2
             exit 2
             ;;
@@ -84,25 +111,176 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-_ot_init
-
-
-customer_load_working_dir "${POSITIONAL_ARGS[@]}"
-
-
-_ot_run_as_worker mkdir -p "$CUSTOMER_DIR"
-
-if [[ ! -d "$CUSTOMER_DIR/.git" ]]; then
-    (cd "$CUSTOMER_DIR" && _ot_run_as_worker git clone --recurse-submodules "$CLONE_URL")
+if [[ ${#POSITIONAL_ARGS[@]} -gt 1 ]]; then
+    _ot_log_error "Expected at most one CUSTOMER_ID argument."
+    exit 2
+fi
+if [[ ${#POSITIONAL_ARGS[@]} -eq 1 ]]; then
+    CUSTOMER_ID="${POSITIONAL_ARGS[0]}"
 fi
 
-if [[ ! -d "$CUSTOMER_DIR/.git" ]]; then
-    _ot_log_error "Repository not found or clone failed: $ORG/$REPO"
+CUSTOMER_ID=${CUSTOMER_ID:-}
+CUSTOMER_GIT=${CUSTOMER_GIT:-}
+WORKSPACE_ROOT=${WORKSPACE_ROOT:-"$HOME/Workspaces"}
+USER_ACCOUNT=${USER_ACCOUNT:-"$(git config --global user.name 2>/dev/null || true)"}
+USER_EMAIL=${USER_EMAIL:-"$(git config --global user.email 2>/dev/null || true)"}
+CUSTOM_KEY=${CUSTOM_KEY:-}
+ODOO_SOURCE=${ODOO_SOURCE:-"$HOME/Projects/19.0/odoo"}
+ODOO_AI_GIT=${ODOO_AI_GIT:-"git@github.com:MoonsunSoft/odoo-ai.git"}
+ODOO_AI_BRANCH=${ODOO_AI_BRANCH:-19.0}
+
+if [[ -z "$CUSTOMER_ID" ]]; then
+    _ot_log_error "CUSTOMER_ID is required. Set it in the environment or pass it as an argument."
+    exit 2
+fi
+if [[ -z "$CUSTOMER_GIT" ]]; then
+    _ot_log_error "CUSTOMER_GIT is required."
+    exit 2
+fi
+if [[ -z "$USER_ACCOUNT" || -z "$USER_EMAIL" ]]; then
+    _ot_log_error "USER_ACCOUNT and USER_EMAIL are required (or set git's global user config)."
+    exit 2
+fi
+
+CUSTOMER_WORKSPACE_GIT=${CUSTOMER_WORKSPACE_GIT:-${CUSTOMER_WORKSPASE_GIT:-}}
+CUSTOMER_WORKSPACE_GIT=${CUSTOMER_WORKSPACE_GIT:-"git@github.com:MoonsunSoft/workspace_${CUSTOMER_ID}.git"}
+WORKSPACE=${WORKSPACE:-"$WORKSPACE_ROOT/workspace_$CUSTOMER_ID"}
+CUSTOMER_REPOSITORY="$WORKSPACE/repositories/customer-odoo"
+ODOO_REPOSITORY="$WORKSPACE/repositories/odoo"
+ODOO_AI_REPOSITORY="$WORKSPACE/odoo-ai"
+
+SSH_COMMAND=""
+if [[ -n "$CUSTOM_KEY" ]]; then
+    read -r -a KEY_ARGUMENTS <<< "$CUSTOM_KEY"
+    if [[ "${KEY_ARGUMENTS[0]:-}" != "-i" ]]; then
+        KEY_ARGUMENTS=("-i" "${KEY_ARGUMENTS[@]}")
+    fi
+    printf -v SSH_COMMAND 'ssh '
+    for argument in "${KEY_ARGUMENTS[@]}" -o IdentitiesOnly=yes -o IdentityAgent=none; do
+        printf -v SSH_COMMAND '%s%q ' "$SSH_COMMAND" "$argument"
+    done
+fi
+
+function run_git() {
+    local repository="$1"
+    shift
+    if [[ -n "$SSH_COMMAND" ]]; then
+        (cd "$repository" && GIT_SSH_COMMAND="$SSH_COMMAND" git "$@")
+    else
+        (cd "$repository" && git "$@")
+    fi
+}
+
+function configure_repository() {
+    local repository="$1"
+    if [[ -n "$SSH_COMMAND" ]]; then
+        run_git "$repository" config --local core.sshCommand "$SSH_COMMAND"
+    else
+        run_git "$repository" config --local --unset-all core.sshCommand 2>/dev/null || true
+    fi
+    run_git "$repository" config --local user.name "$USER_ACCOUNT"
+    run_git "$repository" config --local user.email "$USER_EMAIL"
+}
+
+function configure_repository_tree() {
+    local repository="$1"
+    local nested_repository
+    local -a nested_repositories=()
+
+    configure_repository "$repository"
+    mapfile -t nested_repositories < <(
+        run_git "$repository" submodule foreach --quiet --recursive 'pwd -P' 2>/dev/null || true
+    )
+    for nested_repository in "${nested_repositories[@]}"; do
+        [[ -n "$nested_repository" ]] && configure_repository "$nested_repository"
+    done
+}
+
+function submodule_path_is_registered() {
+    local repository="$1"
+    local relative_path="$2"
+    [[ -f "$repository/.gitmodules" ]] &&
+        run_git "$repository" config -f .gitmodules --get-regexp \
+            '^submodule\..*\.path$' 2>/dev/null | awk -v path="$relative_path" '$2 == path { found = 1 } END { exit !found }'
+}
+
+function ensure_submodule() {
+    local repository="$1"
+    local url="$2"
+    local relative_path="$3"
+    local branch="$4"
+    local absolute_path="$repository/$relative_path"
+
+    if [[ -d "$absolute_path/.git" || -f "$absolute_path/.git" ]]; then
+        _ot_log_info "Submodule already present: $relative_path"
+    elif submodule_path_is_registered "$repository" "$relative_path"; then
+        _ot_log_info "Initializing existing submodule: $relative_path"
+        run_git "$repository" submodule update --init --recursive "$relative_path"
+    elif [[ -e "$absolute_path" ]]; then
+        _ot_log_error "Cannot add submodule because the path already exists: $absolute_path"
+        exit 1
+    else
+        _ot_log_info "Adding submodule: $relative_path"
+        if [[ -n "$branch" ]]; then
+            run_git "$repository" submodule add --branch "$branch" "$url" "$relative_path"
+        else
+            run_git "$repository" submodule add "$url" "$relative_path"
+        fi
+    fi
+
+    if [[ ! -d "$absolute_path/.git" && ! -f "$absolute_path/.git" ]]; then
+        _ot_log_error "Submodule repository is unavailable: $absolute_path"
+        exit 1
+    fi
+}
+
+mkdir -p "$WORKSPACE_ROOT"
+if [[ ! -d "$WORKSPACE/.git" && ! -f "$WORKSPACE/.git" ]]; then
+    if [[ -e "$WORKSPACE" ]]; then
+        _ot_log_error "Workspace path exists but is not a Git repository: $WORKSPACE"
+        exit 1
+    fi
+    run_git "$WORKSPACE_ROOT" clone "$CUSTOMER_WORKSPACE_GIT" "$WORKSPACE"
+fi
+
+if [[ ! -d "$WORKSPACE/.git" && ! -f "$WORKSPACE/.git" ]]; then
+    _ot_log_error "Workspace repository not found or clone failed: $WORKSPACE"
+    exit 1
+fi
+
+configure_repository "$WORKSPACE"
+mkdir -p "$WORKSPACE/repositories"
+ensure_submodule "$WORKSPACE" "$CUSTOMER_GIT" "repositories/customer-odoo" ""
+run_git "$CUSTOMER_REPOSITORY" submodule update --init --recursive --remote
+configure_repository_tree "$CUSTOMER_REPOSITORY"
+
+if [[ -L "$ODOO_REPOSITORY" ]]; then
+    if [[ "$(readlink -f "$ODOO_REPOSITORY")" != "$(readlink -f "$ODOO_SOURCE")" ]]; then
+        _ot_log_error "Odoo link points to an unexpected source: $ODOO_REPOSITORY"
+        exit 1
+    fi
+elif [[ -e "$ODOO_REPOSITORY" ]]; then
+    _ot_log_error "Cannot create Odoo link because the path already exists: $ODOO_REPOSITORY"
     exit 1
 else
-    _ot_log_info "Repository cloned successfully: $ORG/$REPO"
+    if [[ ! -d "$ODOO_SOURCE" ]]; then
+        _ot_log_error "Odoo source directory not found: $ODOO_SOURCE"
+        exit 1
+    fi
+    ln -s "$ODOO_SOURCE" "$ODOO_REPOSITORY"
 fi
 
-customer_init_working_dir "$CUSTOMER_DIR"
-customer_load_env_file "$CUSTOMER_DIR"
-customer_print_info
+ensure_submodule "$WORKSPACE" "$ODOO_AI_GIT" "odoo-ai" "$ODOO_AI_BRANCH"
+configure_repository_tree "$ODOO_AI_REPOSITORY"
+
+PYTHON_BIN=${PYTHON_BIN:-python3}
+"$PYTHON_BIN" -m venv --upgrade-deps "$WORKSPACE/.venv"
+ODOO_REQUIREMENTS="$ODOO_REPOSITORY/odoo/requirements.txt"
+if [[ ! -f "$ODOO_REQUIREMENTS" ]]; then
+    _ot_log_error "Odoo requirements file not found: $ODOO_REQUIREMENTS"
+    exit 1
+fi
+"$WORKSPACE/.venv/bin/python" -m pip install -r "$ODOO_REQUIREMENTS"
+
+_ot_log_info "Customer workspace is ready: $WORKSPACE"
+printf 'Customer workspace: %s\n' "$WORKSPACE"
